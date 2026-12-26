@@ -20,6 +20,7 @@ Each of these carries `**Version**: 1.0-draft` and a `**Date**` line in its own 
 | 10 | [Release Plan](./10-RELEASE_PLAN.md) | CI/CD, versioning, Play Store, rollout | DevOps, Project leads |
 | 11 | [Glossary](./11-GLOSSARY.md) | Terms, acronyms, technology definitions | Everyone |
 | 12 | [Implementation Plan](./12-IMPLEMENTATION_PLAN.md) | Week-by-week task breakdown, dependencies, checkpoints | Project leads, Developers |
+| 13 | [Distributions on demand (proot)](./13-PROOT-DISTROS.md) | Decision record for installing Debian and Alpine as guests, the constraints it answers, and what was rejected | Tech leads, Developers |
 
 ### Unnumbered References
 

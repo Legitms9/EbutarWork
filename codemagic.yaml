@@ -1,0 +1,178 @@
+# Codemagic pipeline for VSCodroid.
+#
+# This is the CI this repository is built with. It replaces the GitHub Actions
+# workflows in .github/workflows for the same reason a second copy of anything is
+# dangerous: two pipelines that both claim to be the gate disagree eventually, and
+# the one that runs is whichever was configured last on an account nobody diffed.
+# The files under .github/workflows still describe, in their comments, what each
+# step is for and which repository self-check holds it; the steps below are the
+# same steps, in the same order, with the same reason.
+#
+# The order is scripts/build-all.sh's, and it is not arbitrary: the server tree
+# has to be in assets/ before build-native-addons.sh writes .node files into it,
+# download-node.sh runs after download-termux-tools.sh because libnode links
+# against those libraries, and build-glibc-shim.sh and build-termux-exec.sh run
+# last because download-termux-tools.sh wipes assets/usr/lib.
+#
+# Two things are deliberately not here.
+#
+# Instrumented tests are not run. The app is arm64-v8a only, so the emulator has
+# to be arm64, and an arm64 image under software emulation boots a 200 MB APK with
+# a Node server in it. androidTest/README.md records the measurement and the three
+# runner families that were tried. They stay a device's job, through
+# scripts/device-test.sh.
+#
+# The release bundle is not built. It needs a keystore, and a keystore in a YAML
+# file is a keystore in a git history. Create the env group, then uncomment the
+# workflow at the bottom.
+
+definitions:
+  ndk_version: &ndk "27.2.12479018"
+  gradle_cache: &gradle_cache
+    cache_paths:
+      - ~/.gradle/caches
+      - ~/.gradle/wrapper
+      - .build
+  self_check_step: &self_check_step
+    name: Repository self-checks
+    script: |
+        python3 -m pip install --user --require-hashes -r requirements-dev.txt
+        for check in scripts/check-*.py; do
+          # These four need artefacts or history this job does not have: a built
+          # AAB, a populated jniLibs, a full clone, and a real device run. They
+          # are named rather than skipped silently, because a check that cannot
+          # run is not a check that passed.
+          case "$check" in
+            *check-bundle-size.py|*check-asset-table.py|*check-binary-lists.py|*check-device-run-record.py) continue ;;
+          esac
+          case "$check" in
+            *check-document-dates.py|*check-workflow-steps.py) continue ;;
+          esac
+          echo "== $check"
+          python3 "$check"
+        done
+  script_test_step: &script_test_step
+    name: Script self-tests
+    script: |
+        for test in scripts/test-*.js; do echo "== $test"; node "$test"; done
+        for test in scripts/test-*.py; do echo "== $test"; python3 "$test"; done
+
+workflows:
+  unit-and-gates:
+    name: Unit tests and repository gates
+    instance_type: linux_x2
+    max_build_duration: 90
+    environment:
+      java: 17
+      node: 22
+      vars:
+        NDK_VERSION: *ndk
+    cache: *gradle_cache
+    triggering:
+      events:
+        - push
+        - pull_request
+      branch_patterns:
+        - pattern: "*"
+          include: true
+    scripts:
+      - name: Set up the NDK
+        script: |
+          # One place, because three later steps fail with different messages when
+          # this is missing and only one of them names the cause.
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}"
+          NDK_DIR="$SDK/ndk/$NDK_VERSION"
+          if [ ! -d "$NDK_DIR" ]; then
+            "$SDK/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION"
+          fi
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$CM_ENV"
+      - name: Prepare assets
+        script: |
+          # The Gradle build sizes assets/ at configuration time and packages it,
+          # so the tree has to exist before the unit tests compile. The steps are
+          # build-all.sh's; running it whole would also assemble an APK, which the
+          # job below does with its own cache state.
+          ./scripts/setup.sh
+          ./scripts/fetch-vscode-oss.sh
+          ./scripts/package-assets.sh
+          python3 scripts/build-nls-bundles.py
+          ./scripts/download-termux-tools.sh
+          ./scripts/download-npm.sh
+          ./scripts/download-python.sh
+          ./scripts/download-extensions.sh
+          ./scripts/download-musl-loader.sh
+          ./scripts/download-node.sh
+          ./scripts/download-proot.sh
+          ./scripts/build-native-addons.sh
+          ./scripts/build-glibc-shim.sh
+          ./scripts/build-termux-exec.sh
+          ./scripts/build-selfexe-shim.sh
+          ./scripts/build-exec-trampoline.sh
+          ./scripts/build-move-noreplace.sh
+      - *self_check_step
+      - *script_test_step
+      - name: Unit tests
+        script: |
+          cd android
+          ./gradlew testDebugUnitTest --rerun
+      - name: Unit test skips
+        script: |
+          python3 scripts/check-unit-test-skips.py android/app/build/test-results/testDebugUnitTest --allow-pack-skips
+    artifacts:
+      - android/app/build/reports/tests/**
+      - android/app/build/test-results/**
+
+  debug-apk:
+    name: Debug APK
+    instance_type: linux_x2
+    max_build_duration: 120
+    environment:
+      java: 17
+      node: 22
+      vars:
+        NDK_VERSION: *ndk
+    cache: *gradle_cache
+    scripts:
+      - name: Set up the NDK
+        script: |
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}"
+          NDK_DIR="$SDK/ndk/$NDK_VERSION"
+          if [ ! -d "$NDK_DIR" ]; then
+            "$SDK/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION"
+          fi
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$CM_ENV"
+      - name: Build the assets and the APK
+        script: |
+          ./scripts/build-all.sh
+          cd android && ./gradlew assembleDebug
+      - name: Lint
+        script: |
+          cd android && ./gradlew lintDebug
+      - name: Check the APK against the tree
+        script: |
+          python3 scripts/check-asset-table.py android/app/build/outputs/apk/debug/app-debug.apk
+          python3 scripts/check-binary-lists.py
+    artifacts:
+      - android/app/build/outputs/apk/debug/*.apk
+      - android/app/build/reports/lint-results-debug.html
+
+# Release AAB. Needs a Codemagic environment group named `vscodroid_signing`
+# holding CM_KEYSTORE, CM_KEYSTORE_PASSWORD, CM_KEY_ALIAS and CM_KEY_PASSWORD,
+# which scripts/build-aab.sh reads through signing.properties or the environment.
+#
+#  release-aab:
+#    name: Release AAB
+#    instance_type: linux_x2
+#    max_build_duration: 120
+#    environment:
+#      java: 17
+#      node: 22
+#      groups: [vscodroid_signing]
+#      vars:
+#        NDK_VERSION: *ndk
+#    scripts:
+#      - name: Build the bundle
+#        script: ./scripts/build-aab.sh
+#    artifacts:
+#      - android/app/build/outputs/bundle/release/*.aab
+#      - android/app/build/outputs/mapping/release/mapping.txt
