@@ -36,22 +36,57 @@ definitions:
   self_check_step: &self_check_step
     name: Repository self-checks
     script: |
-        set -euo pipefail
-        python3 -m pip install --user --require-hashes -r requirements-dev.txt
-        for check in scripts/check-*.py; do
-          # These four need artefacts or history this job does not have: a built
-          # AAB, a populated jniLibs, a full clone, and a real device run. They
-          # are named rather than skipped silently, because a check that cannot
-          # run is not a check that passed.
-          case "$check" in
-            *check-bundle-size.py|*check-asset-table.py|*check-binary-lists.py|*check-device-run-record.py) continue ;;
-          esac
-          case "$check" in
-            *check-document-dates.py|*check-workflow-steps.py) continue ;;
-          esac
-          echo "== $check"
-          python3 "$check"
-        done
+      set -euo pipefail
+      python3 -m pip install --user --require-hashes -r requirements-dev.txt
+
+      # One check runs with the argument lint.yml gives it. Without it the check
+      # exits 2, which is this repository's way of saying it could not answer, not
+      # that the tree is wrong.
+      python3 scripts/check-editcontext-sync.py --self-test
+
+      # The rest are named skips with one reason each, printed rather than dropped.
+      # A check that cannot run is not a check that passed, and silence is how a
+      # skip starts looking like a pass. Every one of these runs somewhere the
+      # input exists: the APK job runs the archive checks, the device run closes
+      # check-device-run-record, and the release job runs the patch and server ones
+      # against a real tree.
+      skip_reason() {
+        case "$1" in
+          check-bundle-size.py)        echo "needs a built AAB" ;;
+          check-asset-table.py)        echo "needs a built archive" ;;
+          check-binary-lists.py)       echo "needs a populated jniLibs" ;;
+          check-device-run-record.py)  echo "needs a device run" ;;
+          check-document-dates.py)     echo "needs full git history" ;;
+          check-extension-updates.py)  echo "needs full git history" ;;
+          check-extension.py)          echo "needs an extension directory and a version file" ;;
+          check-guide-versions.py)     echo "needs build-manifest.txt" ;;
+          check-langserver-patterns.py) echo "needs the packaged extension tree" ;;
+          check-pack-overlap.py)       echo "needs both asset trees at once" ;;
+          check-patch-fingerprints.py) echo "needs a Code - OSS tree" ;;
+          check-patch-premises.py)     echo "needs a Code - OSS source tree" ;;
+          check-server-published.py)   echo "needs the server tag and gh" ;;
+          check-unit-test-skips.py)    echo "needs results, and runs in its own step" ;;
+          check-editcontext-sync.py)   echo "ran above with --self-test" ;;
+          *) echo "" ;;
+        esac
+      }
+
+      skipped=0
+      ran=0
+      for check in scripts/check-*.py; do
+        name="$(basename "$check")"
+        reason="$(skip_reason "$name")"
+        if [ -n "$reason" ]; then
+          echo "skip  $name: $reason"
+          skipped=$((skipped + 1))
+          continue
+        fi
+        echo "== $name"
+        python3 "$check"
+        ran=$((ran + 1))
+      done
+      echo
+      echo "$ran checks ran, $skipped were skipped for a named reason"
   script_test_step: &script_test_step
     name: Script self-tests
     script: |
