@@ -225,6 +225,38 @@ definitions:
       echo "export UNIT_TEST_JAVA_HOME=\"$selected\"" >> "$CM_ENV"
 
 
+  # The release asset this repository builds against, named by URL and by digest taken from
+  # the two files that already commit it: VSCODE_VERSION and SERVER_SHA256.
+  #
+  # A step of its own, because two workflows need the same two values and because the reason
+  # they are needed at all is not obvious from either use. fetch-vscode-oss.sh verifies what
+  # it downloaded against the release, and its release path is `gh`, which in automation
+  # refuses to answer without GH_TOKEN: "gh: To use GitHub CLI in automation, set the
+  # GH_TOKEN environment variable". The script then fails after the download, deliberately,
+  # because it will not vouch for bytes it could not check. This pipeline has no token and
+  # does not need one: the script documents the way round, and it is not the weaker one,
+  # since VSCODE_OSS_SHA256 is checked whatever the transport did, against a digest a
+  # reviewer read in a diff rather than one an API answered with at run time.
+  #
+  # The agreement between VSCODE_VERSION and SERVER_SHA256 is asserted here, once, so a
+  # version bump that edits one file and forgets the other fails before a download.
+  server_pin_step: &server_pin_step
+    name: Pin the server digest
+    script: |
+      set -euo pipefail
+      VERSION="$(cat VSCODE_VERSION)"
+      NAME="vscode-reh-web-linux-arm64-$VERSION.tar.gz"
+      PINNED="$(awk '{print $2}' SERVER_SHA256)"
+      DIGEST="$(awk '{print $1}' SERVER_SHA256)"
+      if [ "$PINNED" != "$NAME" ]; then
+        echo "SERVER_SHA256 names $PINNED, but VSCODE_VERSION wants $NAME" >&2
+        exit 1
+      fi
+      echo "server: $NAME (sha256 ${DIGEST:0:12}...)"
+      echo "export VSCODE_OSS_URL=\"https://github.com/rmyndharis/VSCodroid/releases/download/server-$VERSION/$NAME\"" >> "$CM_ENV"
+      echo "export VSCODE_OSS_SHA256=\"$DIGEST\"" >> "$CM_ENV"
+
+
 workflows:
   unit-and-gates:
     name: Unit tests and repository gates
@@ -260,27 +292,11 @@ workflows:
       # native builds. That is the whole reason for the split.
       - *host_tools_step
       - *unit_test_java_step
+      - *server_pin_step
       - name: "Assets: server tree"
         script: |
           set -euo pipefail
           ./scripts/setup.sh
-          # gh needs GH_TOKEN in automation ("gh: To use GitHub CLI in automation,
-          # set the GH_TOKEN environment variable"), and this pipeline has no token
-          # to give it. The script documents the way round that, and it is not a
-          # weaker one: VSCODE_OSS_URL names the asset and VSCODE_OSS_SHA256 names
-          # the digest this repository already commits in SERVER_SHA256, which is
-          # checked whatever the transport did.
-          VERSION="$(cat VSCODE_VERSION)"
-          NAME="vscode-reh-web-linux-arm64-$VERSION.tar.gz"
-          PINNED="$(awk '{print $2}' SERVER_SHA256)"
-          DIGEST="$(awk '{print $1}' SERVER_SHA256)"
-          if [ "$PINNED" != "$NAME" ]; then
-            echo "SERVER_SHA256 names $PINNED, but VSCODE_VERSION wants $NAME" >&2
-            exit 1
-          fi
-          echo "server: $NAME (sha256 ${DIGEST:0:12}...)"
-          VSCODE_OSS_URL="https://github.com/rmyndharis/VSCodroid/releases/download/server-$VERSION/$NAME" \
-          VSCODE_OSS_SHA256="$DIGEST" \
           ./scripts/fetch-vscode-oss.sh
           ./scripts/package-assets.sh
           python3 scripts/build-nls-bundles.py
@@ -366,9 +382,12 @@ workflows:
             "$SDK/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION"
           fi
           echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$CM_ENV"
+      - *server_pin_step
       - name: Build the assets and the APK
         script: |
           set -euo pipefail
+          # build-all.sh calls fetch-vscode-oss.sh with no digest, so the step above is what
+          # keeps that call from asking gh about the release and failing after the download.
           ./scripts/build-all.sh
           cd android && ./gradlew assembleDebug
       - name: Lint
