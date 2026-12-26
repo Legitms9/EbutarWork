@@ -334,9 +334,21 @@ workflows:
       - android/app/build/reports/tests/**
       - android/app/build/test-results/**
 
+  # Manual on purpose. This workflow has no `triggering:` block, so nothing starts it
+  # and it runs only when someone picks it in Start new build. That is the reason a
+  # green build can be green and still offer no APK: the workflow that ran on the push
+  # was unit-and-gates, which builds no APK, and artifacts that no step produced are not
+  # an error to Codemagic, since a pattern matching nothing publishes nothing. The step
+  # that would catch it is here too, and it is why this workflow cannot be green without
+  # an APK: check-asset-table.py takes the APK path as its argument and fails when the
+  # file is not there.
+  #
+  # It takes longer than the automatic workflow because the cache is per workflow: a
+  # first run downloads the server tree, the runtimes, proot and the toolchain packs
+  # again, which is why the budget below is 90 minutes and not 60.
   debug-apk:
     name: Debug APK
-    max_build_duration: 60
+    max_build_duration: 90
     environment:
       java: 17
       node: 22
