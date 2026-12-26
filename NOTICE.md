@@ -20,6 +20,8 @@ Versions are deliberately not listed unless pinned in this repository: most comp
 | tmux | ISC | Termux build, https://github.com/tmux/tmux |
 | GNU Findutils (`xargs` only) | GPL v3 | Termux build, https://www.gnu.org/software/findutils/ |
 | GNU Make | GPL v3 | Termux build, https://www.gnu.org/software/make |
+| PRoot | GPL v2 | https://github.com/termux/proot, a Bionic build fetched by `scripts/download-proot.sh`; its `COPYING` reaches the device as `usr/share/doc/proot/COPYING` |
+| talloc | LGPL v3 | https://talloc.samba.org/, linked into PRoot; its `COPYING` reaches the device as `usr/share/doc/libtalloc/COPYING` |
 | OpenSSH | BSD | Termux build, https://www.openssh.com |
 | node-pty | MIT | https://github.com/microsoft/node-pty, native addon rebuilt for Android/Bionic |
 | @parcel/watcher | MIT | https://github.com/parcel-bundler/watcher, native addon rebuilt for Android/Bionic |
@@ -95,6 +97,8 @@ verbatim; `docs/LEGAL_NOTICES.md` records which text covers which component.
 | Git | GPL-2.0 | bundled tool in its own right |
 | GNU Findutils | GPL-3.0 | `xargs`, a bundled tool in its own right |
 | GNU Make | GPL-3.0 | bundled tool in its own right |
+| PRoot | GPL-2.0 | distribution engine, starts a guest |
+| talloc | LGPL-3.0 | PRoot |
 | ICU | Unicode-3.0, ICU | ICU, Node.js |
 | Kerberos 5 | MIT | Kerberos 5, OpenSSH |
 | ldns | BSD-3-Clause | OpenSSH |

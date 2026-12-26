@@ -507,6 +507,8 @@ files that carry terms of their own changes.
 | [Git](https://git-scm.com) | GPL-2.0 | **yes** | `libgit-remote-curl.so`, `libgit.so` |
 | [GNU Findutils](https://www.gnu.org/software/findutils/) | GPL-3.0 | **yes** | `libxargs.so` |
 | [GNU Make](https://www.gnu.org/software/make/) | GPL-3.0 | **yes** | `libmake.so` |
+| [PRoot](https://github.com/termux/proot) | GPL-2.0 | **yes** | `libproot.so` |
+| [talloc](https://talloc.samba.org/) | LGPL-3.0 | **yes** | `libtalloc.so.2` |
 | [ICU](https://icu.unicode.org) | Unicode-3.0, ICU | no | `libicudata.so.79`, `libicui18n.so.79`, `libicuuc.so.79` |
 | [Kerberos 5](https://web.mit.edu/kerberos/) | MIT | no | `libcom_err.so.3`, `libgssapi_krb5.so.2`, `libk5crypto.so.3`, `libkrb5.so.3`, `libkrb5support.so.0` |
 | [ldns](https://www.nlnetlabs.nl/projects/ldns/) | BSD-3-Clause | no | `libldns.so` |
@@ -608,6 +610,8 @@ VSCodroid bundles binaries licensed under the GNU General Public License (GPL). 
 - **Git** (GPL-2.0): Source available at https://github.com/termux/termux-packages (package: `git`)
 - **GNU Findutils** (GPL-3.0, `xargs` only): Upstream source at https://ftp.gnu.org/gnu/findutils/; the Android build recipe and patches are at https://github.com/termux/termux-packages/tree/master/packages/findutils
 - **GNU Make** (GPL-3.0): Source available at https://github.com/termux/termux-packages (package: `make`)
+- **PRoot** (GPL-2.0): Upstream source at https://github.com/termux/proot; the binary shipped is built for Android and is fetched by `scripts/download-proot.sh`, which pins the commit it comes from and its sha256
+- **talloc** (LGPL-3.0): Upstream source at https://talloc.samba.org/, part of Samba at https://git.samba.org/?p=samba.git; the copy shipped is the one linked into the PRoot binary
 - **readline** (GPL-3.0): Source available at https://github.com/termux/termux-packages (package: `readline`)
 - **libiconv** (LGPL-2.1 / GPL-3.0): Source available at https://github.com/termux/termux-packages (package: `libiconv`), linked by Bash and by every Git executable
 - **gdbm** (GPL-3.0): Source available at https://github.com/termux/termux-packages (package: `gdbm`), linked by Python's `dbm` and `gdbm` modules
@@ -647,10 +651,10 @@ The offer above is one obligation; a copy of the licence itself is the other. GP
 
 | Licence | Text | Components it covers |
 |---|---|---|
-| GPL-2.0 | `licenses/COPYING.GPLv2` | Git, `git-remote-curl`, Zstandard, xz / liblzma, Java (OpenJDK), termux-exec (its `Canonicalize.c`), the Linux kernel interface headers (C/C++ toolchain pack) |
+| GPL-2.0 | `licenses/COPYING.GPLv2` | Git, `git-remote-curl`, PRoot, Zstandard, xz / liblzma, Java (OpenJDK), termux-exec (its `Canonicalize.c`), the Linux kernel interface headers (C/C++ toolchain pack) |
 | GPL-3.0 | `licenses/COPYING.GPLv3` | Bash, GNU Findutils, GNU Make, readline, gdbm, libiconv, xz / liblzma |
 | LGPL-2.1 | `licenses/COPYING.LGPLv2.1` | libiconv, xz / liblzma |
-| LGPL-3.0 | `licenses/COPYING.LGPLv3` | GMP (Ruby toolchain pack), libzmq (inside zeromq.js) |
+| LGPL-3.0 | `licenses/COPYING.LGPLv3` | GMP (Ruby toolchain pack), libzmq (inside zeromq.js), talloc (linked into PRoot) |
 
 The first three are the Free Software Foundation's texts as shipped in Termux's `liblzma` package, which is one of the packages this app redistributes. LGPL-3.0 is the FSF's own publication at https://www.gnu.org/licenses/lgpl-3.0.txt, because no Termux package here carries it; libzmq's copy, with its exception appended, also ships beside the zeromq.js addon. All four are verbatim, and `NoticesTest` pins the sha256 of each: a licence text that has been reflowed, re-wrapped or truncated is no longer the licence, so none of them may be edited.
 

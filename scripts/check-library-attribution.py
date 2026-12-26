@@ -162,6 +162,12 @@ LIBRARIES = {
     "libseccomp-shim.so": ("VSCodroid", "MIT"),
     "libselfexe.so": ("VSCodroid", "MIT"),
     "libmove-noreplace.so": ("VSCodroid", "MIT"),
+    # The distribution engine, downloaded by scripts/download-proot.sh rather than
+    # built here: proot needs libtalloc, which is not in the NDK, so the binary is
+    # taken from a build that already has it. Both are copyleft, so both need
+    # attribution and a source offer, and both are shipped inside the APK.
+    "libproot.so": ("PRoot", "GPL-2.0"),
+    "libtalloc.so.2": ("talloc", "LGPL-3.0"),
     # --- copyleft: attribution AND a source offer ---
     "libbash.so": ("Bash", "GPL-3.0"),
     "libgit.so": ("Git", "GPL-2.0"),
@@ -333,6 +339,12 @@ NOTICE_DIRS = {
     "Zstandard": "usr/share/doc/zstd",
     "GMP": "usr/share/doc/libgmp",
     "termux-exec": "usr/share/doc/termux-exec",
+    # Placed beside the binary by scripts/download-proot.sh, from the licence
+    # texts this repository already commits under licenses/: proot is GPL-2.0
+    # and talloc is LGPL-3.0, and neither ships a doc directory of its own in
+    # the archive the binary comes from.
+    "PRoot": "usr/share/doc/proot",
+    "talloc": "usr/share/doc/libtalloc",
     # --- permissive ---
     "Node.js": "usr/share/doc/nodejs-lts",
     "Python": "usr/share/doc/python",

@@ -95,6 +95,19 @@ fetch() {
 fetch proot "$PROOT_SHA256" "$OUT_DIR/libproot.so"
 fetch libtalloc.so.2 "$TALLOC_SHA256" "$OUT_DIR/libtalloc.so.2"
 
+# The two copyleft notices, beside the binaries on the device. The texts come from
+# licenses/, which is where this repository keeps the verbatim FSF texts it already
+# redistributes, rather than from the archive above: the archive is MIT and its
+# LICENSE answers for UserLAnd's packaging, not for proot's or talloc's code.
+NOTICE_ROOT="${PROOT_NOTICE_DIR:-$ROOT_DIR/android/app/src/main/assets/usr/share/doc}"
+for entry in proot:COPYING.GPLv2 libtalloc:COPYING.LGPLv3; do
+    pkg="${entry%%:*}"
+    text="${entry##*:}"
+    mkdir -p "$NOTICE_ROOT/$pkg"
+    cp "$ROOT_DIR/licenses/$text" "$NOTICE_ROOT/$pkg/COPYING"
+    echo "  $pkg notice: licenses/$text -> usr/share/doc/$pkg/COPYING"
+done
+
 echo
 echo "proot is installed in $OUT_DIR"
 echo "Run scripts/build-all.sh or the download steps in CONTRIBUTING.md before building."
