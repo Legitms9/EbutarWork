@@ -92,23 +92,29 @@ workflows:
             "$SDK/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION"
           fi
           echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$CM_ENV"
-      - name: Prepare assets
+      # One step per family of downloads rather than one long step. A failed step
+      # names itself in the UI, so a build that fails with no readable log still
+      # says which family broke: the server tree, the runtimes, proot, or the
+      # native builds. That is the whole reason for the split.
+      - name: "Assets: server tree"
         script: |
-          # The Gradle build sizes assets/ at configuration time and packages it,
-          # so the tree has to exist before the unit tests compile. The steps are
-          # build-all.sh's; running it whole would also assemble an APK, which the
-          # job below does with its own cache state.
           ./scripts/setup.sh
           ./scripts/fetch-vscode-oss.sh
           ./scripts/package-assets.sh
           python3 scripts/build-nls-bundles.py
+      - name: "Assets: runtimes"
+        script: |
           ./scripts/download-termux-tools.sh
           ./scripts/download-npm.sh
           ./scripts/download-python.sh
           ./scripts/download-extensions.sh
           ./scripts/download-musl-loader.sh
           ./scripts/download-node.sh
+      - name: "Assets: proot"
+        script: |
           ./scripts/download-proot.sh
+      - name: "Assets: native builds"
+        script: |
           ./scripts/build-native-addons.sh
           ./scripts/build-glibc-shim.sh
           ./scripts/build-termux-exec.sh
@@ -180,3 +186,20 @@ workflows:
 #    artifacts:
 #      - android/app/build/outputs/bundle/release/*.aab
 #      - android/app/build/outputs/mapping/release/mapping.txt
+
+  # The cheap half of the pipeline, on its own. It downloads nothing and builds
+  # nothing, so it finishes in minutes and answers one question: is the repository
+  # in the state the gates expect, on this machine, with this YAML. When the full
+  # pipeline fails and its log cannot be read, this separates a broken tree from a
+  # broken download, which are repaired in different places.
+  gates-only:
+    name: Repository gates only (no downloads)
+    max_build_duration: 30
+    environment:
+      java: 17
+      node: 22
+    scripts:
+      - name: Python available
+        script: python3 --version
+      - *self_check_step
+      - *script_test_step
