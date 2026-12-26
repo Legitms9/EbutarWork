@@ -82,7 +82,7 @@ object RootfsImage {
                 } else {
                     name
                 }
-                val size = parseOctal(field(header, 124, 12))
+                val size = parseOctalLong(field(header, 124, 12))
                 val mode = parseOctal(field(header, 100, 8))
                 val type = header[156].toInt().toChar()
 
@@ -220,15 +220,26 @@ object RootfsImage {
         return String(header, offset, end - offset)
     }
 
-    private fun parseOctal(text: String): Int {
+    /**
+     * One field, read as a number.
+     *
+     * Two widths, because the header uses both: a size is a Long and a mode is an
+     * Int, and reading a size with the Int parser is how a 2 GiB member overflows
+     * into a negative number that the padding arithmetic then turns into a read
+     * past the end of the entry. 11 octal digits is the widest field a ustar header
+     * carries, which needs 33 bits.
+     */
+    private fun parseOctalLong(text: String): Long {
         val trimmed = text.trim('\u0000', ' ')
-        if (trimmed.isEmpty()) return 0
+        if (trimmed.isEmpty()) return 0L
         return try {
-            trimmed.toInt(8)
+            trimmed.toLong(8)
         } catch (_: NumberFormatException) {
             throw Refused("a numeric field is not octal: $trimmed")
         }
     }
+
+    private fun parseOctal(text: String): Int = parseOctalLong(text).toInt()
 
     private fun readFully(input: InputStream, count: Int): ByteArray? {
         val buffer = ByteArray(count)
