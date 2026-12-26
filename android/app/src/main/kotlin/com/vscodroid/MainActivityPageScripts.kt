@@ -74,6 +74,8 @@ internal fun MainActivity.injectBridgeToken() {
         // and the quick input's keys work while a word is composing
         injectComposingEnter()
         injectTerminalTypedCharacters()
+        // Lets a finger scroll a terminal's scrollback, which xterm only scrolls on wheel
+        injectTerminalScroll()
         // Shows the page's background, not the dismantled workbench, from the moment the
         // page is told to leave until the next one paints
         injectLeaveCurtain()
@@ -2391,6 +2393,138 @@ internal fun MainActivity.injectTerminalTypedCharacters() {
         null
     )
 }
+
+/**
+ * Lets a finger scroll a terminal's scrollback.
+ *
+ * xterm scrolls on `wheel`, which is what a desktop mouse sends and what a phone
+ * does not have. The scrollback is therefore reachable only through
+ * Control+Alt+PageUp and the keys beside it, which the key row can send and nobody
+ * would guess, so in practice the lines above the visible rows were lost: the
+ * terminal showed what had just arrived and nothing else.
+ *
+ * This turns one finger into that wheel. A finger dragged downward moves the buffer
+ * toward older lines, upward toward newer ones, and each movement is a `wheel` event
+ * dispatched on the terminal's viewport element, where it bubbles through `.xterm`
+ * whichever of the two xterm listens on. Nothing is claimed until the finger has
+ * travelled [START_TRAVEL], so a tap still focuses the terminal and a long press
+ * still opens its menu: under that distance this script has done nothing and the
+ * touch keeps the default it would have had.
+ *
+ * Two things it deliberately leaves alone: a touch that starts on the terminal's
+ * helper textarea, which is where typing lands and where a drag is a selection; and
+ * a second finger arriving mid-drag, which ends the scroll rather than fighting the
+ * gesture the workbench may want with two.
+ *
+ * The `WheelEvent` constructor is used directly, with no fallback: this runs in the
+ * system WebView, which is Chromium and has had it for as long as the workbench this
+ * page loads has required it.
+ *
+ * `scripts/test-terminal-scroll.js` runs it against a stub page.
+ */
+internal fun MainActivity.injectTerminalScroll() {
+    webView?.evaluateJavascript(
+        """
+        (function() {
+            if (window.__vscodroidTerminalScroll) return;
+            window.__vscodroidTerminalScroll = true;
+
+            // How far a finger has to travel before the drag is a scroll. Below it the
+            // touch is a tap, and a tap is what focuses the terminal and raises the
+            // keyboard.
+            var START_TRAVEL = 8;
+
+            var drag = null;
+
+            // The viewport of the terminal the touch began on, or null when the touch is
+            // not this script's. Everything else in the page is left exactly as it was.
+            function viewportAt(target) {
+                if (!target || !target.closest) return null;
+                // Typing lands here, and a drag from it is a selection.
+                if (target.closest('.xterm-helper-textarea')) return null;
+                var term = target.closest('.xterm');
+                return term ? term.querySelector('.xterm-viewport') : null;
+            }
+
+            function wheel(viewport, deltaY, clientX, clientY) {
+                viewport.dispatchEvent(new WheelEvent('wheel', {
+                    deltaY: deltaY,
+                    deltaMode: 0,
+                    bubbles: true,
+                    cancelable: true,
+                    clientX: clientX,
+                    clientY: clientY
+                }));
+            }
+
+            function touchOf(list, identifier) {
+                for (var i = 0; list && i < list.length; i++) {
+                    if (list[i].identifier === identifier) return list[i];
+                }
+                return null;
+            }
+
+            window.addEventListener('touchstart', function(e) {
+                // A second finger is the workbench's, not this script's.
+                if (e.touches.length !== 1) {
+                    drag = null;
+                    return;
+                }
+                var viewport = viewportAt(e.target);
+                if (!viewport) {
+                    drag = null;
+                    return;
+                }
+                var touch = e.changedTouches[0];
+                drag = {
+                    identifier: touch.identifier,
+                    viewport: viewport,
+                    startY: touch.clientY,
+                    lastY: touch.clientY,
+                    claimed: false
+                };
+            }, { passive: true });
+
+            window.addEventListener('touchmove', function(e) {
+                if (!drag) return;
+                // A second finger takes the gesture away from this script here as well as
+                // at touchstart: a drag that grew a finger is a pinch for the workbench,
+                // and carrying on would send its movement to the terminal too.
+                if (e.touches.length !== 1) {
+                    drag = null;
+                    return;
+                }
+                var touch = touchOf(e.touches, drag.identifier);
+                if (!touch) return;
+                if (!drag.claimed) {
+                    if (Math.abs(touch.clientY - drag.startY) < START_TRAVEL) return;
+                    drag.claimed = true;
+                }
+                // A finger moving up shows the newer lines, which is a positive deltaY,
+                // the direction a wheel turned away from the reader sends. Only the
+                // movement since the last event goes out, so the buffer keeps up with
+                // the finger rather than jumping by the whole drag on every frame.
+                wheel(drag.viewport, drag.lastY - touch.clientY, touch.clientX, touch.clientY);
+                drag.lastY = touch.clientY;
+                // Claimed: the page must not scroll under the finger, and a drag across
+                // a terminal must not start the selection it would have started.
+                if (e.cancelable) e.preventDefault();
+            }, { passive: false });
+
+            function end(e) {
+                if (!drag) return;
+                if (touchOf(e.touches, drag.identifier)) return;
+                drag = null;
+            }
+
+            window.addEventListener('touchend', end, { passive: true });
+            window.addEventListener('touchcancel', end, { passive: true });
+        })();
+        """.trimIndent(),
+        null
+    )
+}
+
 
 /**
  * Lets a finger drag the caret: touch within reach of it, drag sideways, and it
