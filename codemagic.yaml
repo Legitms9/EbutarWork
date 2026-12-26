@@ -57,11 +57,17 @@ definitions:
         for test in scripts/test-*.js; do echo "== $test"; node "$test"; done
         for test in scripts/test-*.py; do echo "== $test"; python3 "$test"; done
 
+# No `instance_type` line on purpose. It is optional, and omitted the pipeline takes
+# whatever machine the account's plan provides; naming one is a claim about a
+# billing plan, and `linux_x2` is not on every plan (it was refused on this
+# account with "The selected instance type is not available with the current
+# billing plan"). Add `instance_type: <type>` to a workflow only where the plan is
+# known to carry it.
+
 workflows:
   unit-and-gates:
     name: Unit tests and repository gates
-    instance_type: linux_x2
-    max_build_duration: 90
+    max_build_duration: 60
     environment:
       java: 17
       node: 22
@@ -124,8 +130,7 @@ workflows:
 
   debug-apk:
     name: Debug APK
-    instance_type: linux_x2
-    max_build_duration: 120
+    max_build_duration: 60
     environment:
       java: 17
       node: 22
@@ -162,8 +167,7 @@ workflows:
 #
 #  release-aab:
 #    name: Release AAB
-#    instance_type: linux_x2
-#    max_build_duration: 120
+##    max_build_duration: 60
 #    environment:
 #      java: 17
 #      node: 22
