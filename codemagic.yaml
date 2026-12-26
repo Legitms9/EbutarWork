@@ -37,7 +37,15 @@ definitions:
     name: Repository self-checks
     script: |
       set -euo pipefail
-      python3 -m pip install --user --require-hashes -r requirements-dev.txt
+      # No --user. scripts/test-maintenance-scripts.py runs the step checkers under
+      # `python3 -I`, which implies -s and therefore hides the user site directory:
+      # a PyYAML installed with --user is invisible there, and with CI set those
+      # tests assert it must be visible because a CI image is expected to carry it.
+      # Installing into the interpreter's own site-packages is what makes the -I
+      # run find it, and the assertion right below is what makes a future image
+      # without it fail here, with one message, instead of inside five tests.
+      python3 -m pip install --require-hashes -r requirements-dev.txt
+      python3 -I -c 'import yaml, sys; print("PyYAML", yaml.__version__, "on", sys.executable, "under -I")'
 
       # One check runs with the argument lint.yml gives it. Without it the check
       # exits 2, which is this repository's way of saying it could not answer, not
