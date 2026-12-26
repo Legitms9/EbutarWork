@@ -109,9 +109,36 @@ definitions:
 # billing plan"). Add `instance_type: <type>` to a workflow only where the plan is
 # known to carry it.
 
+  host_tools_step: &host_tools_step
+    name: Host tools
+    script: |
+      set -euo pipefail
+      if [ "$(uname -s)" = "Darwin" ]; then
+        # three things the scripts need are not on that image and one of them stops
+        # setup.sh at the first line: gpg, for the Termux index signature. coreutils
+        # and gnu-tar are the same class of problem: the scripts call sha256sum and
+        # GNU tar options, and bsdtar answers neither.
+        for pkg in gnupg coreutils gnu-tar; do
+          brew list "$pkg" >/dev/null 2>&1 || brew install "$pkg"
+        done
+        GNUBIN="/opt/homebrew/opt/coreutils/libexec/gnubin:/opt/homebrew/opt/gnu-tar/libexec/gnubin"
+        echo "export PATH=\"$GNUBIN:\$PATH\"" >> "$CM_ENV"
+      else
+        # Bounded on the command as well as on the step: an apt-get update with no
+        # timeout can hold a stalled mirror for the whole build's budget.
+        sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::Retries=3 update
+        sudo apt-get install -y --no-install-recommends gnupg
+      fi
+
 workflows:
   unit-and-gates:
     name: Unit tests and repository gates
+    # Linux, and not only for speed: the unit tests refuse to run on a JVM whose
+    # default filesystem does not provide java.nio.file.SecureDirectoryStream, and
+    # no macOS JVM does. android/app/build.gradle.kts says so at the doFirst that
+    # enforces it, and CONTRIBUTING.md says to run the suite on Linux for the same
+    # reason. linux_x1 is the smallest type; if a plan lacks it the build says so.
+    instance_type: linux_x1
     max_build_duration: 60
     environment:
       java: 17
@@ -142,28 +169,7 @@ workflows:
       # names itself in the UI, so a build that fails with no readable log still
       # says which family broke: the server tree, the runtimes, proot, or the
       # native builds. That is the whole reason for the split.
-      - name: Host tools
-        script: |
-          set -euo pipefail
-          # This account's plan gives a macOS machine, so the build runs on Darwin.
-          # three things the scripts need are not on that image and one of them
-          # stops setup.sh at the first line: gpg, needed for the Termux index
-          # signature. coreutils and gnu-tar are installed for the same class of
-          # reason: the scripts call sha256sum and GNU tar options, and bsdtar
-          # answers neither.
-          set -euo pipefail
-          if [ "$(uname -s)" = "Darwin" ]; then
-            for pkg in gnupg coreutils gnu-tar; do
-              brew list "$pkg" >/dev/null 2>&1 || brew install "$pkg"
-            done
-            GNUBIN="/opt/homebrew/opt/coreutils/libexec/gnubin:/opt/homebrew/opt/gnu-tar/libexec/gnubin"
-            [ -d /usr/local/opt/coreutils/libexec/gnubin ] && \
-              GNUBIN="/usr/local/opt/coreutils/libexec/gnubin:/usr/local/opt/gnu-tar/libexec/gnubin:$GNUBIN"
-            echo "export PATH=\"$GNUBIN:\$PATH\"" >> "$CM_ENV"
-          else
-            sudo apt-get update
-            sudo apt-get install -y gnupg
-          fi
+      - *host_tools_step
       - name: "Assets: server tree"
         script: |
           set -euo pipefail
@@ -227,6 +233,7 @@ workflows:
 
   debug-apk:
     name: Debug APK
+    instance_type: linux_x1
     max_build_duration: 60
     environment:
       java: 17
@@ -235,14 +242,7 @@ workflows:
         NDK_VERSION: *ndk
     cache: *gradle_cache
     scripts:
-      - name: Host tools
-        script: |
-          set -euo pipefail
-          for pkg in gnupg coreutils gnu-tar; do
-            brew list "$pkg" >/dev/null 2>&1 || brew install "$pkg"
-          done
-          GNUBIN="/opt/homebrew/opt/coreutils/libexec/gnubin:/opt/homebrew/opt/gnu-tar/libexec/gnubin"
-          echo "export PATH=\"$GNUBIN:\$PATH\"" >> "$CM_ENV"
+      - *host_tools_step
       - name: Set up the NDK
         script: |
           set -euo pipefail
