@@ -49,6 +49,17 @@ echo "  source : $UPSTREAM@${COMMIT:0:12}"
 
 mkdir -p "$OUT_DIR" "$WORK_DIR"
 
+# sha256sum is coreutils, which a macOS host does not have under that name. shasum
+# is the one macOS ships, and both print the digest first, so the argument is the
+# only difference between them.
+sha256_of() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | cut -d' ' -f1
+    else
+        shasum -a 256 "$1" | cut -d' ' -f1
+    fi
+}
+
 fetch() {
     local path="$1" expected="$2" target="$3"
     local archive="$WORK_DIR/support.tar.gz"
@@ -57,14 +68,16 @@ fetch() {
         curl --fail --silent --show-error --location --retry 3 "$BASE" --output "$archive"
     fi
 
-    tar -xzf "$archive" -C "$WORK_DIR" --strip-components=1 --wildcards "*/assets/arm64/$path"
+    # No --wildcards: that is a GNU tar option, and a macOS build host has bsdtar,
+    # which refuses it and reads the same pattern without being told it is one.
+    tar -xzf "$archive" -C "$WORK_DIR" --strip-components=1 "*/assets/arm64/$path"
     if [ ! -f "$WORK_DIR/assets/arm64/$path" ]; then
         echo "  ERROR: $path is not in the archive at $COMMIT" >&2
         exit 1
     fi
 
     local actual
-    actual="$(sha256sum "$WORK_DIR/assets/arm64/$path" | cut -d' ' -f1)"
+    actual="$(sha256_of "$WORK_DIR/assets/arm64/$path")"
     if [ "$actual" != "$expected" ]; then
         echo "  ERROR: sha256 mismatch for $path" >&2
         echo "    expected $expected" >&2

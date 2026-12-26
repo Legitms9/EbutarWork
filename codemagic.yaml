@@ -36,6 +36,7 @@ definitions:
   self_check_step: &self_check_step
     name: Repository self-checks
     script: |
+        set -euo pipefail
         python3 -m pip install --user --require-hashes -r requirements-dev.txt
         for check in scripts/check-*.py; do
           # These four need artefacts or history this job does not have: a built
@@ -54,6 +55,7 @@ definitions:
   script_test_step: &script_test_step
     name: Script self-tests
     script: |
+        set -euo pipefail
         for test in scripts/test-*.js; do echo "== $test"; node "$test"; done
         for test in scripts/test-*.py; do echo "== $test"; python3 "$test"; done
 
@@ -84,6 +86,7 @@ workflows:
     scripts:
       - name: Set up the NDK
         script: |
+          set -euo pipefail
           # One place, because three later steps fail with different messages when
           # this is missing and only one of them names the cause.
           SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}"
@@ -96,14 +99,55 @@ workflows:
       # names itself in the UI, so a build that fails with no readable log still
       # says which family broke: the server tree, the runtimes, proot, or the
       # native builds. That is the whole reason for the split.
+      - name: Host tools
+        script: |
+          set -euo pipefail
+          # This account's plan gives a macOS machine, so the build runs on Darwin.
+          # three things the scripts need are not on that image and one of them
+          # stops setup.sh at the first line: gpg, needed for the Termux index
+          # signature. coreutils and gnu-tar are installed for the same class of
+          # reason: the scripts call sha256sum and GNU tar options, and bsdtar
+          # answers neither.
+          set -euo pipefail
+          if [ "$(uname -s)" = "Darwin" ]; then
+            for pkg in gnupg coreutils gnu-tar; do
+              brew list "$pkg" >/dev/null 2>&1 || brew install "$pkg"
+            done
+            GNUBIN="/opt/homebrew/opt/coreutils/libexec/gnubin:/opt/homebrew/opt/gnu-tar/libexec/gnubin"
+            [ -d /usr/local/opt/coreutils/libexec/gnubin ] && \
+              GNUBIN="/usr/local/opt/coreutils/libexec/gnubin:/usr/local/opt/gnu-tar/libexec/gnubin:$GNUBIN"
+            echo "export PATH=\"$GNUBIN:\$PATH\"" >> "$CM_ENV"
+          else
+            sudo apt-get update
+            sudo apt-get install -y gnupg
+          fi
       - name: "Assets: server tree"
         script: |
+          set -euo pipefail
           ./scripts/setup.sh
+          # gh needs GH_TOKEN in automation ("gh: To use GitHub CLI in automation,
+          # set the GH_TOKEN environment variable"), and this pipeline has no token
+          # to give it. The script documents the way round that, and it is not a
+          # weaker one: VSCODE_OSS_URL names the asset and VSCODE_OSS_SHA256 names
+          # the digest this repository already commits in SERVER_SHA256, which is
+          # checked whatever the transport did.
+          VERSION="$(cat VSCODE_VERSION)"
+          NAME="vscode-reh-web-linux-arm64-$VERSION.tar.gz"
+          PINNED="$(awk '{print $2}' SERVER_SHA256)"
+          DIGEST="$(awk '{print $1}' SERVER_SHA256)"
+          if [ "$PINNED" != "$NAME" ]; then
+            echo "SERVER_SHA256 names $PINNED, but VSCODE_VERSION wants $NAME" >&2
+            exit 1
+          fi
+          echo "server: $NAME (sha256 ${DIGEST:0:12}...)"
+          VSCODE_OSS_URL="https://github.com/rmyndharis/VSCodroid/releases/download/server-$VERSION/$NAME" \
+          VSCODE_OSS_SHA256="$DIGEST" \
           ./scripts/fetch-vscode-oss.sh
           ./scripts/package-assets.sh
           python3 scripts/build-nls-bundles.py
       - name: "Assets: runtimes"
         script: |
+          set -euo pipefail
           ./scripts/download-termux-tools.sh
           ./scripts/download-npm.sh
           ./scripts/download-python.sh
@@ -112,9 +156,11 @@ workflows:
           ./scripts/download-node.sh
       - name: "Assets: proot"
         script: |
+          set -euo pipefail
           ./scripts/download-proot.sh
       - name: "Assets: native builds"
         script: |
+          set -euo pipefail
           ./scripts/build-native-addons.sh
           ./scripts/build-glibc-shim.sh
           ./scripts/build-termux-exec.sh
@@ -125,10 +171,12 @@ workflows:
       - *script_test_step
       - name: Unit tests
         script: |
+          set -euo pipefail
           cd android
           ./gradlew testDebugUnitTest --rerun
       - name: Unit test skips
         script: |
+          set -euo pipefail
           python3 scripts/check-unit-test-skips.py android/app/build/test-results/testDebugUnitTest --allow-pack-skips
     artifacts:
       - android/app/build/reports/tests/**
@@ -144,8 +192,17 @@ workflows:
         NDK_VERSION: *ndk
     cache: *gradle_cache
     scripts:
+      - name: Host tools
+        script: |
+          set -euo pipefail
+          for pkg in gnupg coreutils gnu-tar; do
+            brew list "$pkg" >/dev/null 2>&1 || brew install "$pkg"
+          done
+          GNUBIN="/opt/homebrew/opt/coreutils/libexec/gnubin:/opt/homebrew/opt/gnu-tar/libexec/gnubin"
+          echo "export PATH=\"$GNUBIN:\$PATH\"" >> "$CM_ENV"
       - name: Set up the NDK
         script: |
+          set -euo pipefail
           SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}"
           NDK_DIR="$SDK/ndk/$NDK_VERSION"
           if [ ! -d "$NDK_DIR" ]; then
@@ -154,13 +211,16 @@ workflows:
           echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$CM_ENV"
       - name: Build the assets and the APK
         script: |
+          set -euo pipefail
           ./scripts/build-all.sh
           cd android && ./gradlew assembleDebug
       - name: Lint
         script: |
+          set -euo pipefail
           cd android && ./gradlew lintDebug
       - name: Check the APK against the tree
         script: |
+          set -euo pipefail
           python3 scripts/check-asset-table.py android/app/build/outputs/apk/debug/app-debug.apk
           python3 scripts/check-binary-lists.py
     artifacts:
