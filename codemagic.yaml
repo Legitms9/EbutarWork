@@ -102,16 +102,12 @@ definitions:
         for test in scripts/test-*.js; do echo "== $test"; node "$test"; done
         for test in scripts/test-*.py; do echo "== $test"; python3 "$test"; done
 
-# `instance_type` is optional: omitted, the pipeline takes whatever machine the
-# account's default provides, which on this account is macOS. The field is a closed
-# enumeration, and Codemagic's validator is the authority on its members:
-#   mac_mini, mac_mini_m1, mac_mini_m2, mac_mini_m4, mac_studio_m4_max, mac_pro,
-#   linux, linux_x2, linux_x4, windows_x2
-# `linux` is the generic Linux machine and is what the two Java workflows ask for.
-# `linux_x2` (the larger one) was refused on this account with "The selected
-# instance type is not available with the current billing plan". Check a name
-# against that list before committing one; an invented name fails validation
-# before any step runs.
+# No `instance_type` line: the field is a closed enumeration (mac_mini, mac_mini_m1,
+# mac_mini_m2, mac_mini_m4, mac_studio_m4_max, mac_pro, linux, linux_x2, linux_x4,
+# windows_x2), and this account's billing plan answers "The selected instance type is
+# not available with the current billing plan" for every member of it that is not a
+# Mac. So both Java workflows run on the plan's default, a Mac, and the unit tests get
+# a JVM from `unit_test_java_step` below instead of from a Linux machine.
 
   host_tools_step: &host_tools_step
     name: Host tools
@@ -134,16 +130,104 @@ definitions:
         sudo apt-get install -y --no-install-recommends gnupg
       fi
 
+  # The suite's own precondition, resolved rather than assumed.
+  # android/app/build.gradle.kts refuses to run it on a JVM whose default filesystem
+  # offers no java.nio.file.SecureDirectoryStream, because StorageManager's deletion
+  # refuses to delete without one and every test expecting a deletion would otherwise
+  # fail without a reason. Linux has had that stream throughout. macOS got it in JDK 24,
+  # from JDK-8343020 "(fs) Add support for SecureDirectoryStream on macOS", which is why
+  # Homebrew's OpenJDK 21 has none and the JetBrains Runtime 25 has one.
+  #
+  # This account's plan has no Linux machine, so the JDKs already on the image are probed
+  # and Homebrew's latest openjdk is installed and probed when none passes. A pass exports
+  # UNIT_TEST_JAVA_HOME for the two steps that read it. No pass leaves it unset, and those
+  # two steps say so by name: a green run that quietly ran nothing is worse than a named
+  # skip, which is the same judgement check-unit-test-skips.py makes about a skipped case.
+  unit_test_java_step: &unit_test_java_step
+    name: Java for the unit tests
+    script: |
+      set -euo pipefail
+
+      # Asked of the JVM, not inferred from its version: the release that brought the
+      # stream differs by platform, and a vendor build can carry it early or late.
+      probe() {
+        [ -x "$1/bin/java" ] || return 1
+        probe_dir="$(mktemp -d)"
+        cat > "$probe_dir/SecureDirectoryStreamProbe.java" <<'JAVA'
+      import java.nio.file.DirectoryStream;
+      import java.nio.file.Files;
+      import java.nio.file.Path;
+      import java.nio.file.SecureDirectoryStream;
+
+      public class SecureDirectoryStreamProbe {
+          public static void main(String[] args) throws Exception {
+              Path directory = Files.createTempDirectory("sds-probe");
+              try (DirectoryStream<Path> stream = Files.newDirectoryStream(directory)) {
+                  System.out.println(stream instanceof SecureDirectoryStream ? "yes" : "no");
+              } finally {
+                  Files.delete(directory);
+              }
+          }
+      }
+      JAVA
+        "$1/bin/java" "$probe_dir/SecureDirectoryStreamProbe.java" 2>/dev/null | grep -qx yes
+      }
+
+      candidates() {
+        if [ -n "${JAVA_HOME:-}" ]; then echo "$JAVA_HOME"; fi
+        if [ "$(uname -s)" = "Darwin" ]; then
+          default_home="$(/usr/libexec/java_home 2>/dev/null || true)"
+          if [ -n "$default_home" ]; then echo "$default_home"; fi
+          /usr/libexec/java_home -V 2>&1 | sed -n 's@.*[[:space:]]\(/.*\.jdk/Contents/Home\)$@\1@p' || true
+          ls -d /Library/Java/JavaVirtualMachines/*/Contents/Home 2>/dev/null || true
+          ls -d "/Applications/Android Studio.app/Contents/jbr/Contents/Home" 2>/dev/null || true
+          for formula in openjdk@26 openjdk@25 openjdk@24 openjdk; do
+            prefix="$(brew --prefix "$formula" 2>/dev/null || true)"
+            if [ -n "$prefix" ]; then echo "$prefix/libexec/openjdk.jdk/Contents/Home"; fi
+          done
+        else
+          java_bin="$(command -v java || true)"
+          if [ -n "$java_bin" ]; then
+            echo "$(dirname "$(dirname "$(readlink -f "$java_bin")")")"
+          fi
+        fi
+        return 0
+      }
+
+      selected=""
+      while IFS= read -r home; do
+        if [ -z "$home" ]; then continue; fi
+        if probe "$home"; then
+          echo "  yes    SecureDirectoryStream in $home"
+          selected="$home"
+          break
+        fi
+        echo "  no     SecureDirectoryStream in $home"
+      done <<< "$(candidates)"
+
+      if [ -z "$selected" ] && [ "$(uname -s)" = "Darwin" ] && command -v brew >/dev/null 2>&1; then
+        # Homebrew's unversioned openjdk is 24 or newer, and 24 is where the stream arrived.
+        echo "  ..     nothing on this image has it; installing Homebrew's latest openjdk"
+        brew install openjdk || true
+        prefix="$(brew --prefix openjdk 2>/dev/null || true)"
+        if [ -n "$prefix" ] && probe "$prefix/libexec/openjdk.jdk/Contents/Home"; then
+          selected="$prefix/libexec/openjdk.jdk/Contents/Home"
+          echo "  yes    SecureDirectoryStream in $selected"
+        fi
+      fi
+
+      if [ -z "$selected" ]; then
+        echo "  skip   no JVM on this host provides java.nio.file.SecureDirectoryStream"
+        echo "         (JDK-8343020 brought it to macOS in JDK 24; Linux JDKs have it)"
+        echo "         the test sources are still compiled by the Unit tests step"
+        exit 0
+      fi
+      echo "export UNIT_TEST_JAVA_HOME=\"$selected\"" >> "$CM_ENV"
+
+
 workflows:
   unit-and-gates:
     name: Unit tests and repository gates
-    # Linux, and not only for speed: the unit tests refuse to run on a JVM whose
-    # default filesystem does not provide java.nio.file.SecureDirectoryStream, and
-    # no macOS JVM does. android/app/build.gradle.kts says so at the doFirst that
-    # enforces it, and CONTRIBUTING.md says to run the suite on Linux for the same
-    # reason. `linux` is the only Linux member of the enumeration this account can
-    # use; see the note above the definitions for the full list.
-    instance_type: linux
     max_build_duration: 60
     environment:
       java: 17
@@ -175,6 +259,7 @@ workflows:
       # says which family broke: the server tree, the runtimes, proot, or the
       # native builds. That is the whole reason for the split.
       - *host_tools_step
+      - *unit_test_java_step
       - name: "Assets: server tree"
         script: |
           set -euo pipefail
@@ -227,10 +312,23 @@ workflows:
         script: |
           set -euo pipefail
           cd android
-          ./gradlew testDebugUnitTest --rerun
+          # Compiled on every run, whatever the host could resolve, so a test source that
+          # does not build fails here rather than on the machine that can run it.
+          ./gradlew :app:compileDebugUnitTestKotlin --rerun
+          if [ -z "${UNIT_TEST_JAVA_HOME:-}" ]; then
+            echo "  skip   testDebugUnitTest: no JVM here provides SecureDirectoryStream"
+            echo "         on Linux, or on a Mac with JDK 24 or newer: ./gradlew testDebugUnitTest"
+            exit 0
+          fi
+          echo "Running the suite on $UNIT_TEST_JAVA_HOME"
+          JAVA_HOME="$UNIT_TEST_JAVA_HOME" ./gradlew :app:testDebugUnitTest --rerun
       - name: Unit test skips
         script: |
           set -euo pipefail
+          if [ -z "${UNIT_TEST_JAVA_HOME:-}" ]; then
+            echo "  skip   check-unit-test-skips.py: the suite did not run on this host"
+            exit 0
+          fi
           python3 scripts/check-unit-test-skips.py android/app/build/test-results/testDebugUnitTest --allow-pack-skips
     artifacts:
       - android/app/build/reports/tests/**
@@ -238,7 +336,6 @@ workflows:
 
   debug-apk:
     name: Debug APK
-    instance_type: linux
     max_build_duration: 60
     environment:
       java: 17

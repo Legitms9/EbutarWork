@@ -684,9 +684,12 @@ cd android && ./gradlew testDebugUnitTest
 The suite needs a JVM whose default filesystem provides `java.nio.file.SecureDirectoryStream`.
 `StorageManager` refuses to delete anything without one, so on such a JVM every test that expects a
 deletion fails. The test task checks this before the first test and stops with a message naming the
-JVM it found. Linux JDKs provide it, and CI runs Temurin 17 on Linux. On macOS it depends on the
-JDK: Homebrew's OpenJDK 21 does not provide it, and the JetBrains Runtime 25 that Android Studio
-bundles does and runs the whole suite. To check another JDK, point `JAVA_HOME` at it and run one
+JVM it found. Linux JDKs all provide it. macOS got it in JDK 24, from JDK-8343020 "(fs) Add support
+for SecureDirectoryStream on macOS", so a Mac needs JDK 24 or newer: Homebrew's OpenJDK 21 does not
+provide one, and the JetBrains Runtime 25 that Android Studio bundles does and runs the whole suite.
+`codemagic.yaml` probes the JDKs on its machine and installs Homebrew's latest `openjdk` when none
+passes, then exports the one it found to the unit test steps; on a host where nothing passes it
+compiles the test sources and records the skip by name instead of failing. To check another JDK, point `JAVA_HOME` at it and run one
 class; the task stops at once if the JDK falls short:
 
 ```bash
